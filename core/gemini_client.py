@@ -1,17 +1,20 @@
 """
 core/gemini_client.py — Gemini AI client for generating Python analysis code.
 
-Manages communication with the Google Gemini AI API (gemini-2.5-flash model).
-Builds a structured system prompt, sends user prompts, and extracts executable
-Python code blocks from the model's response.
+Manages communication with the Google Gemini AI API (gemini-3.8-flash model)
+via the official `google-genai` SDK. Builds a structured system prompt, sends
+user prompts, and extracts executable Python code blocks from the model's
+response.
 """
 
 import os
 import re
 from typing import Optional
 
-import google.api_core.exceptions
-import google.generativeai as genai
+from google import genai
+from google.genai import errors as genai_errors
+
+GEMINI_MODEL_NAME: str = "gemini-3.8-flash"
 
 
 # ---------------------------------------------------------------------------
@@ -62,28 +65,39 @@ class GeminiClient:
 
     Attributes
     ----------
-    model : google.generativeai.GenerativeModel
-        The configured Gemini generative model instance.
+    model_name : str
+        The configured Gemini model identifier (``gemini-3.8-flash``).
+    client : google.genai.Client
+        The configured Gemini API client instance.
     """
 
     def __init__(self, api_key: str = "") -> None:
         """Initialise the Gemini client.
 
-        Task 7.1 — Configure ``google.generativeai`` with the provided API key,
-        falling back to the ``GEMINI_API_KEY`` environment variable when the
-        supplied key is empty.
+        Task 7.1 — Configure ``google-genai`` with the provided API key,
+        falling back to ``GEMINI_API_KEY`` in environment variables or
+        ``st.secrets`` when the supplied key is empty.
 
         Parameters
         ----------
         api_key : str
             Gemini API key. Pass an empty string to use the environment
-            variable ``GEMINI_API_KEY`` as a fallback.
+            variable ``GEMINI_API_KEY`` (or Streamlit secrets) as a fallback.
 
         Requirements: 11.3, 11.4
         """
-        resolved_key: str = api_key or os.environ.get("GEMINI_API_KEY", "")
-        genai.configure(api_key=resolved_key)
-        self.model: genai.GenerativeModel = genai.GenerativeModel("gemini-2.5-flash")
+        resolved_key: str = (api_key or os.environ.get("GEMINI_API_KEY", "")).strip()
+        if not resolved_key:
+            try:
+                import streamlit as st
+                secret_key = st.secrets.get("GEMINI_API_KEY", "")
+                if secret_key:
+                    resolved_key = str(secret_key).strip()
+            except Exception:
+                pass
+
+        self.model_name: str = GEMINI_MODEL_NAME
+        self.client: genai.Client = genai.Client(api_key=resolved_key)
 
     # ------------------------------------------------------------------
     # Task 7.2 — System prompt builder
@@ -425,8 +439,11 @@ FORMAT OUTPUT:
         )
 
         try:
-            response = self.model.generate_content(system_prompt)
-            raw_text = response.text.strip()
+            response = self.client.models.generate_content(
+                model=self.model_name,
+                contents=system_prompt,
+            )
+            raw_text = (response.text or "").strip()
 
             import json
 
@@ -466,11 +483,12 @@ FORMAT OUTPUT:
 
             return insight, None
 
-        except google.api_core.exceptions.InvalidArgument:
-            return None, "INVALID_KEY: API Key tidak valid. Periksa kembali Gemini API Key Anda."
-
-        except google.api_core.exceptions.ResourceExhausted:
-            return None, "QUOTA_EXHAUSTED: Kuota Gemini API Key Anda telah habis. Masukkan API Key baru di sidebar untuk melanjutkan."
+        except genai_errors.APIError as e:
+            if e.code == 429 or "RESOURCE_EXHAUSTED" in str(e).upper():
+                return None, "QUOTA_EXHAUSTED: Kuota Gemini API Key Anda telah habis. Masukkan API Key baru di sidebar untuk melanjutkan."
+            if e.code in (400, 401, 403) or "API_KEY_INVALID" in str(e).upper() or "INVALID_ARGUMENT" in str(e).upper():
+                return None, "INVALID_KEY: API Key tidak valid. Periksa kembali Gemini API Key Anda."
+            return None, f"Error menghasilkan insight: {str(e)}"
 
         except Exception as e:  # noqa: BLE001
             return None, f"Error menghasilkan insight: {str(e)}"
@@ -487,7 +505,7 @@ FORMAT OUTPUT:
         """Send a user prompt to Gemini and return the generated Python code.
 
         Combines the user prompt with a structured system prompt (built from
-        ``df_schema``) and sends the request to the ``gemini-2.5-flash`` model.
+        ``df_schema``) and sends the request to the ``gemini-3.8-flash`` model.
         The code block is extracted from the response and returned.
 
         Parameters
@@ -518,17 +536,21 @@ FORMAT OUTPUT:
         full_prompt: str = f"{system_prompt}\n\nINSTRUKSI PENGGUNA:\n{prompt}"
 
         try:
-            response = self.model.generate_content(full_prompt)
-            code: str = self._extract_code_block(response.text)
+            response = self.client.models.generate_content(
+                model=self.model_name,
+                contents=full_prompt,
+            )
+            code: str = self._extract_code_block(response.text or "")
             if not code:
                 return None, "AI tidak menghasilkan kode Python yang valid."
             return code, None
 
-        except google.api_core.exceptions.InvalidArgument:
-            return None, "API Key tidak valid. Periksa kembali Gemini API Key Anda."
-
-        except google.api_core.exceptions.ResourceExhausted:
-            return None, "QUOTA_EXHAUSTED: Kuota Gemini API Key Anda telah habis. Masukkan API Key baru di sidebar untuk melanjutkan."
+        except genai_errors.APIError as e:
+            if e.code == 429 or "RESOURCE_EXHAUSTED" in str(e).upper():
+                return None, "QUOTA_EXHAUSTED: Kuota Gemini API Key Anda telah habis. Masukkan API Key baru di sidebar untuk melanjutkan."
+            if e.code in (400, 401, 403) or "API_KEY_INVALID" in str(e).upper() or "INVALID_ARGUMENT" in str(e).upper():
+                return None, "API Key tidak valid. Periksa kembali Gemini API Key Anda."
+            return None, f"Error komunikasi dengan Gemini AI: {str(e)}"
 
         except Exception as e:  # noqa: BLE001
             return None, f"Error komunikasi dengan Gemini AI: {str(e)}"

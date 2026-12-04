@@ -14,7 +14,7 @@ camelot-py[cv]   # Fallback PDF table extraction
 opencv-python-headless  # Dependency for camelot-py[cv]
 
 # ── AI ────────────────────────────────────────────────────────────────────────
-google-generativeai
+google-genai
 
 # ── Visualisation ─────────────────────────────────────────────────────────────
 matplotlib

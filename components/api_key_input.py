@@ -14,10 +14,24 @@ import os
 import streamlit as st
 
 
+def _resolve_env_or_secret_key() -> str:
+    """Resolve GEMINI_API_KEY from environment variable or Streamlit secrets."""
+    env_key = os.environ.get("GEMINI_API_KEY", "").strip()
+    if env_key:
+        return env_key
+    try:
+        secret_key = st.secrets.get("GEMINI_API_KEY", "")
+        if secret_key:
+            return str(secret_key).strip()
+    except Exception:
+        pass
+    return ""
+
+
 def render() -> None:
     """Render the Gemini API Key input inline on the main page."""
     if "api_key" not in st.session_state:
-        st.session_state.api_key = os.environ.get("GEMINI_API_KEY", "")
+        st.session_state.api_key = _resolve_env_or_secret_key()
 
     if not st.session_state.api_key:
         st.markdown(
@@ -77,7 +91,7 @@ def render() -> None:
                         font-size: 0.82rem;
                         font-weight: 500;
                         color: #065f46;
-                    ">API Key terhubung - ketik instruksi di chat box bawah</span>
+                    ">API Key terhubung (gemini-3.8-flash) - ketik instruksi di chat box bawah</span>
                 </div>
                 """,
                 unsafe_allow_html=True,

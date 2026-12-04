@@ -191,7 +191,7 @@ chatbot-analisis-visualisasi-data/
 | Excel Support (legacy) | xlrd | 2.0.1 |
 | PDF Parsing | pdfplumber | 0.11.6 |
 | PDF Parsing (fallback) | camelot-py[cv] | 0.11.0 |
-| AI | google-generativeai | 0.8.5 |
+| AI | google-genai | >= 1.0.0 |
 | Visualisasi | matplotlib | 3.10.3 |
 | Visualisasi | plotly | 6.1.1 |
 | Visualisasi | seaborn | 0.13.2 |
@@ -252,7 +252,7 @@ pytest tests/ -v
 
 ### Model AI
 
-Aplikasi menggunakan model **`gemini-2.5-flash`** yang dioptimalkan untuk:
+Aplikasi menggunakan model **`gemini-3.8-flash`** yang dioptimalkan untuk:
 - Kecepatan respons tinggi
 - Pemahaman konteks data tabular
 - Generasi kode Python yang akurat
@@ -271,5 +271,6 @@ Aplikasi menggunakan model **`gemini-2.5-flash`** yang dioptimalkan untuk:
 ## 📝 Lisensi
 
 Proyek ini dikembangkan untuk keperluan analisis data internal. Silakan sesuaikan lisensi sesuai kebutuhan Anda.
-#   a i - v i s - a n a l y s i s  
+#   a i - v i s - a n a l y s i s 
+ 
  

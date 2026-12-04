@@ -18,7 +18,7 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
-import google.api_core.exceptions
+from google.genai import errors as genai_errors
 
 
 # ---------------------------------------------------------------------------
@@ -27,12 +27,9 @@ import google.api_core.exceptions
 
 
 def _make_client(api_key: str = "test-api-key") -> "GeminiClient":
-    """Create a GeminiClient with mocked google.generativeai to avoid real API calls."""
-    with (
-        patch("google.generativeai.configure"),
-        patch("google.generativeai.GenerativeModel") as mock_model_cls,
-    ):
-        mock_model_cls.return_value = MagicMock()
+    """Create a GeminiClient with mocked google.genai.Client to avoid real API calls."""
+    with patch("core.gemini_client.genai.Client") as mock_client_cls:
+        mock_client_cls.return_value = MagicMock()
         from core.gemini_client import GeminiClient
         client = GeminiClient(api_key=api_key)
     return client
@@ -152,16 +149,13 @@ class TestGenerateCodeSuccess:
     """Tests for GeminiClient.generate_code() with mocked successful responses."""
 
     def _make_client_with_mock_model(self):
-        """Create a GeminiClient where self.model is a MagicMock."""
-        with (
-            patch("google.generativeai.configure"),
-            patch("google.generativeai.GenerativeModel") as mock_model_cls,
-        ):
-            mock_model_instance = MagicMock()
-            mock_model_cls.return_value = mock_model_instance
+        """Create a GeminiClient where self.client.models is a MagicMock."""
+        with patch("core.gemini_client.genai.Client") as mock_client_cls:
+            mock_client_instance = MagicMock()
+            mock_client_cls.return_value = mock_client_instance
             from core.gemini_client import GeminiClient
             client = GeminiClient(api_key="test-key")
-        return client, mock_model_instance
+        return client, mock_client_instance.models
 
     def test_returns_code_on_success(self):
         """generate_code() should return (code, None) on a successful response."""
@@ -203,7 +197,7 @@ class TestGenerateCodeSuccess:
         assert error is not None
 
     def test_generate_content_called_with_prompt(self):
-        """generate_content should be called with a non-empty prompt string."""
+        """generate_content should be called with gemini-3.8-flash and a non-empty prompt."""
         client, mock_model = self._make_client_with_mock_model()
 
         mock_response = MagicMock()
@@ -213,9 +207,10 @@ class TestGenerateCodeSuccess:
         client.generate_code("test prompt", {"columns": ["x"]})
 
         mock_model.generate_content.assert_called_once()
-        call_args = mock_model.generate_content.call_args[0][0]
-        assert isinstance(call_args, str)
-        assert len(call_args) > 0
+        call_kwargs = mock_model.generate_content.call_args.kwargs
+        assert call_kwargs["model"] == "gemini-3.8-flash"
+        assert isinstance(call_kwargs["contents"], str)
+        assert len(call_kwargs["contents"]) > 0
 
     def test_return_type_is_tuple(self):
         """generate_code() must always return a tuple of two elements."""
@@ -240,23 +235,20 @@ class TestGenerateCodeErrorHandling:
     """Tests for GeminiClient.generate_code() error handling."""
 
     def _make_client_with_mock_model(self):
-        """Create a GeminiClient where self.model is a MagicMock."""
-        with (
-            patch("google.generativeai.configure"),
-            patch("google.generativeai.GenerativeModel") as mock_model_cls,
-        ):
-            mock_model_instance = MagicMock()
-            mock_model_cls.return_value = mock_model_instance
+        """Create a GeminiClient where self.client.models is a MagicMock."""
+        with patch("core.gemini_client.genai.Client") as mock_client_cls:
+            mock_client_instance = MagicMock()
+            mock_client_cls.return_value = mock_client_instance
             from core.gemini_client import GeminiClient
             client = GeminiClient(api_key="test-key")
-        return client, mock_model_instance
+        return client, mock_client_instance.models
 
     def test_invalid_argument_returns_error_message(self):
         """InvalidArgument exception should return (None, descriptive_error)."""
         client, mock_model = self._make_client_with_mock_model()
 
-        mock_model.generate_content.side_effect = (
-            google.api_core.exceptions.InvalidArgument("bad key")
+        mock_model.generate_content.side_effect = genai_errors.APIError(
+            400, {"error": {"message": "bad key", "status": "INVALID_ARGUMENT"}}
         )
 
         code, error = client.generate_code("test", {})
@@ -270,8 +262,8 @@ class TestGenerateCodeErrorHandling:
         """InvalidArgument error message should mention API key."""
         client, mock_model = self._make_client_with_mock_model()
 
-        mock_model.generate_content.side_effect = (
-            google.api_core.exceptions.InvalidArgument("bad key")
+        mock_model.generate_content.side_effect = genai_errors.APIError(
+            400, {"error": {"message": "bad key", "status": "INVALID_ARGUMENT"}}
         )
 
         _, error = client.generate_code("test", {})
@@ -283,8 +275,8 @@ class TestGenerateCodeErrorHandling:
         """ResourceExhausted exception should return (None, descriptive_error)."""
         client, mock_model = self._make_client_with_mock_model()
 
-        mock_model.generate_content.side_effect = (
-            google.api_core.exceptions.ResourceExhausted("quota exceeded")
+        mock_model.generate_content.side_effect = genai_errors.APIError(
+            429, {"error": {"message": "quota exceeded", "status": "RESOURCE_EXHAUSTED"}}
         )
 
         code, error = client.generate_code("test", {})
@@ -298,8 +290,8 @@ class TestGenerateCodeErrorHandling:
         """ResourceExhausted error message should mention quota."""
         client, mock_model = self._make_client_with_mock_model()
 
-        mock_model.generate_content.side_effect = (
-            google.api_core.exceptions.ResourceExhausted("quota exceeded")
+        mock_model.generate_content.side_effect = genai_errors.APIError(
+            429, {"error": {"message": "quota exceeded", "status": "RESOURCE_EXHAUSTED"}}
         )
 
         _, error = client.generate_code("test", {})
