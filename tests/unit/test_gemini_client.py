@@ -318,3 +318,62 @@ class TestGenerateCodeErrorHandling:
         # Should not raise
         result = client.generate_code("test", {})
         assert isinstance(result, tuple)
+
+    def test_retries_on_503_and_succeeds(self):
+        """503 UNAVAILABLE should be retried and succeed when server recovers."""
+        client, mock_model = self._make_client_with_mock_model()
+
+        err_503 = genai_errors.APIError(
+            503, {"error": {"message": "high demand", "status": "UNAVAILABLE"}}
+        )
+        ok_resp = MagicMock()
+        ok_resp.text = "```python\nprint('recovered')\n```"
+        mock_model.generate_content.side_effect = [err_503, ok_resp]
+
+        with patch("core.gemini_client.time.sleep"):
+            code, error = client.generate_code("test", {})
+
+        assert error is None
+        assert code == "print('recovered')"
+        assert mock_model.generate_content.call_count == 2
+
+    def test_falls_back_to_secondary_model_after_503_retries(self):
+        """When primary model keeps returning 503, should fall back to gemini-3.5-flash-lite."""
+        client, mock_model = self._make_client_with_mock_model()
+
+        err_503 = genai_errors.APIError(
+            503, {"error": {"message": "high demand", "status": "UNAVAILABLE"}}
+        )
+        ok_resp = MagicMock()
+        ok_resp.text = "```python\nprint('fallback ok')\n```"
+        # 3 failures on gemini-3.8-flash, then success on gemini-3.5-flash-lite
+        mock_model.generate_content.side_effect = [err_503, err_503, err_503, ok_resp]
+
+        with patch("core.gemini_client.time.sleep"):
+            code, error = client.generate_code("test", {})
+
+        assert error is None
+        assert code == "print('fallback ok')"
+        called_models = [c.kwargs["model"] for c in mock_model.generate_content.call_args_list]
+        assert called_models == [
+            "gemini-3.8-flash",
+            "gemini-3.8-flash",
+            "gemini-3.8-flash",
+            "gemini-3.5-flash-lite",
+        ]
+
+    def test_returns_friendly_message_when_all_models_503(self):
+        """When all models return 503, return a friendly Indonesian message."""
+        client, mock_model = self._make_client_with_mock_model()
+
+        err_503 = genai_errors.APIError(
+            503, {"error": {"message": "high demand", "status": "UNAVAILABLE"}}
+        )
+        mock_model.generate_content.side_effect = err_503
+
+        with patch("core.gemini_client.time.sleep"):
+            code, error = client.generate_code("test", {})
+
+        assert code is None
+        assert error is not None
+        assert "503" in error or "lonjakan trafik" in error.lower()

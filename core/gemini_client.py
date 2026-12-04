@@ -9,12 +9,16 @@ response.
 
 import os
 import re
+import time
 from typing import Optional
 
 from google import genai
 from google.genai import errors as genai_errors
 
 GEMINI_MODEL_NAME: str = "gemini-3.8-flash"
+GEMINI_FALLBACK_MODELS: tuple[str, ...] = ("gemini-3.5-flash-lite",)
+GEMINI_MAX_RETRIES: int = 3
+GEMINI_RETRY_BASE_DELAY: float = 1.0
 
 
 # ---------------------------------------------------------------------------
@@ -97,7 +101,38 @@ class GeminiClient:
                 pass
 
         self.model_name: str = GEMINI_MODEL_NAME
+        self.fallback_models: tuple[str, ...] = GEMINI_FALLBACK_MODELS
         self.client: genai.Client = genai.Client(api_key=resolved_key)
+
+    @staticmethod
+    def _is_transient_unavailable(exc: genai_errors.APIError) -> bool:
+        """Return True if the APIError is a temporary 503/500/504 overload."""
+        msg = str(exc).upper()
+        return exc.code in (500, 503, 504) or "UNAVAILABLE" in msg or "HIGH DEMAND" in msg
+
+    def _generate_content_with_retry(self, contents: str):
+        """Call Gemini API with exponential backoff retry on 503 and fallback model."""
+        models_to_try = [self.model_name, *self.fallback_models]
+        last_exc: Optional[Exception] = None
+
+        for model_idx, model_name in enumerate(models_to_try):
+            attempts = GEMINI_MAX_RETRIES if model_idx == 0 else 2
+            for attempt in range(attempts):
+                try:
+                    return self.client.models.generate_content(
+                        model=model_name,
+                        contents=contents,
+                    )
+                except genai_errors.APIError as exc:
+                    if not self._is_transient_unavailable(exc):
+                        raise
+                    last_exc = exc
+                    if attempt < attempts - 1:
+                        time.sleep(GEMINI_RETRY_BASE_DELAY * (2 ** attempt))
+
+        if last_exc is not None:
+            raise last_exc
+        raise RuntimeError("Tidak ada model Gemini yang tersedia.")
 
     # ------------------------------------------------------------------
     # Task 7.2 — System prompt builder
@@ -439,10 +474,7 @@ FORMAT OUTPUT:
         )
 
         try:
-            response = self.client.models.generate_content(
-                model=self.model_name,
-                contents=system_prompt,
-            )
+            response = self._generate_content_with_retry(system_prompt)
             raw_text = (response.text or "").strip()
 
             import json
@@ -488,6 +520,8 @@ FORMAT OUTPUT:
                 return None, "QUOTA_EXHAUSTED: Kuota Gemini API Key Anda telah habis. Masukkan API Key baru di sidebar untuk melanjutkan."
             if e.code in (400, 401, 403) or "API_KEY_INVALID" in str(e).upper() or "INVALID_ARGUMENT" in str(e).upper():
                 return None, "INVALID_KEY: API Key tidak valid. Periksa kembali Gemini API Key Anda."
+            if self._is_transient_unavailable(e):
+                return None, "Server Gemini AI sedang mengalami lonjakan trafik sementara (503 UNAVAILABLE). Silakan coba lagi beberapa saat lagi."
             return None, f"Error menghasilkan insight: {str(e)}"
 
         except Exception as e:  # noqa: BLE001
@@ -536,10 +570,7 @@ FORMAT OUTPUT:
         full_prompt: str = f"{system_prompt}\n\nINSTRUKSI PENGGUNA:\n{prompt}"
 
         try:
-            response = self.client.models.generate_content(
-                model=self.model_name,
-                contents=full_prompt,
-            )
+            response = self._generate_content_with_retry(full_prompt)
             code: str = self._extract_code_block(response.text or "")
             if not code:
                 return None, "AI tidak menghasilkan kode Python yang valid."
@@ -550,6 +581,8 @@ FORMAT OUTPUT:
                 return None, "QUOTA_EXHAUSTED: Kuota Gemini API Key Anda telah habis. Masukkan API Key baru di sidebar untuk melanjutkan."
             if e.code in (400, 401, 403) or "API_KEY_INVALID" in str(e).upper() or "INVALID_ARGUMENT" in str(e).upper():
                 return None, "API Key tidak valid. Periksa kembali Gemini API Key Anda."
+            if self._is_transient_unavailable(e):
+                return None, "Server Gemini AI sedang mengalami lonjakan trafik sementara (503 UNAVAILABLE). Silakan coba kirim ulang instruksi Anda beberapa saat lagi."
             return None, f"Error komunikasi dengan Gemini AI: {str(e)}"
 
         except Exception as e:  # noqa: BLE001
